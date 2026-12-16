@@ -67,7 +67,7 @@ export function lastExam(state, id, now = Date.now()) {
 // keeps only bars that STARTED before `now` (production data holds only finished bars, so live runs
 // are unchanged; historical decisions are made at bar boundaries) and drops every cached feature
 // so nothing computed from later bars survives.
-const CACHES = ['F', 'DF', 'X', 'SF', 'tIdx', '_regime', 'dIdx']
+const CACHES = ['F', 'DF', 'X', 'SF', 'E', 'tIdx', '_regime', 'dIdx']
 export function knownAt(data, now) {
   if (!Number.isFinite(now) || !data?.coins) return data
   const late = c => c.t?.length && c.t[c.t.length - 1] >= now

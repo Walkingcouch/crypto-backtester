@@ -61,6 +61,8 @@ export function allRules() {
   // trend rules get a trailing stop, a break-even stop and a fixed profit target; dip rules a target
   for (const n of [20, 55]) for (const regime of ['any', 'loud']) for (const H of [10, 20]) for (const exit of EXITS) out.push({ kind: 'breakout', n, regime, H, exit })
   for (const k of [1.5, 2.5]) for (const H of [5, 10]) for (const exit of EXITS.filter(x => x.k === 'tp')) out.push({ kind: 'dip', k, regime: 'any', H, exit })
+  // the trend ensemble (one rule, so it counts once towards the luck allowance): see ensEvents
+  out.push({ kind: 'ens', regime: 'any', H: ENS.maxHold })
   return out.map(r => ({ ...r, id: ruleId(r) }))
 }
 /** Exit styles beyond "stop-loss or time limit": trailing stop (m normal daily moves below the
@@ -71,8 +73,13 @@ const exitTag = x => (!x ? [] : [x.k === 'trail' ? `xT${x.m}` : x.k === 'be' ? '
 export const ruleId = r => [r.kind, r.n ?? r.k ?? '', r.regime, 'H' + r.H, ...(r.mkt ? [r.mkt] : []), ...exitTag(r.exit)].join(':')
 export const exitText = x => !x ? '' : x.k === 'trail' ? ` Trailing stop: sells if it falls ${x.m} normal daily moves below its highest price since buying.` : x.k === 'be' ? ' Once up by one stop-distance, the stop moves up to the buy price.' : ` Takes profit at ${x.r}× the stop distance above the buy price.`
 
-export function describe(r) {
-  if (r.kind === 'combo') return describeCombo(r)
+/** Plain-English rule. `share` words it for shares instead of coins. */
+export function describe(r, share = false) {
+  if (r.kind === 'combo') return describeCombo(share ? { ...r, asset: 'share' } : r)
+  return share ? describeCoin(r).replace(/\ba coin\b/g, 'a share').replace(/\bthe coin\b/g, 'the share') : describeCoin(r)
+}
+function describeCoin(r) {
+  if (r.kind === 'ens') return `Trend ensemble: buy an established, liquid coin when it closes at a new ${ENS.lookbacks[0]}- to ${ENS.lookbacks[ENS.lookbacks.length - 1]}-day high (one slice per look-back: ${ENS.lookbacks.join(', ')} days). Each slice's stop is the midpoint between that period's highest and lowest close, and only ever moves up; there is no time limit.`
   const reg = r.regime === 'any' ? '' : ` ${REGIMES[r.regime]}`
   const hold = `Hold up to ${r.H} days, with a stop-loss.${exitText(r.exit)}`
   if (r.kind === 'breakout') return `Buy when a coin closes at a new ${r.n}-day high${reg}. ${hold}`
@@ -224,6 +231,7 @@ const regimeOk = (reg, x) => reg === 'any' ? Number.isFinite(x) : reg === 'quiet
 
 export function signal(r, coin, F, i, data) {
   if (r.kind === 'combo') return comboSignal(r, coin, F, i, data)
+  if (r.kind === 'ens') return !!ensNow(coin, i)
   if (i < 200 || !Number.isFinite(F.dvol[i]) || !regimeOk(r.regime, F.ratio[i])) return false
   const c = coin.c[i], dv = F.dvol[i]
   if (r.kind === 'breakout') return c > (r.n === 20 ? F.hi20[i] : F.hi55[i])
@@ -247,9 +255,81 @@ export function signal(r, coin, F, i, data) {
 /** Stop distance: about 2.5 typical moves over the holding period, between 5% and 25%. */
 export const stopPct = (dailyVol, H, m = 2.5) => Math.max(0.05, Math.min(0.25, m * dailyVol * Math.sqrt(Math.min(H, 10))))
 
+// ---------------------------------------------------------------- trend ensemble
+// After Zarattini, Pagani & Barbon (2025), "Catching Crypto Trends": trend-following on liquid coins
+// with Donchian channels over many look-backs at once, so no single setting has to be right.
+//   entry   the close is above the highest close of the previous n days (n = each look-back)
+//   stop    the midpoint between the highest and lowest close of the last n days, moving up only
+//   coins   at least a year of price history and US$2M a day traded (20-day average)
+// Each look-back is its own slice (trade). Differences from the paper, stated plainly: the stop is
+// checked against each day's low (as every lab rule is) rather than only at the close; sizing is by
+// stop distance (the lab's risk-per-trade rule) rather than a 25% volatility target; no monthly rebalance.
+export const ENS = { lookbacks: [5, 10, 20, 30, 60, 90, 150, 250, 360], minHistory: 365, minVolUsd: 2e6, maxHold: 365, minStop: 0.02 }
+
+/** Rolling highest / lowest close over the last n bars (including today), in O(length). */
+function rolling(c, n, sign) {
+  const out = new Float64Array(c.length).fill(NaN), q = []
+  for (let i = 0; i < c.length; i++) {
+    while (q.length && sign * c[q[q.length - 1]] <= sign * c[i]) q.pop()
+    q.push(i)
+    if (q[0] <= i - n) q.shift()
+    if (i >= n - 1) out[i] = c[q[0]]
+  }
+  return out
+}
+function ensData(coin) {
+  if (coin.E) return coin.E
+  const c = coin.c, hi = {}, lo = {}
+  for (const n of ENS.lookbacks) { hi[n] = rolling(c, n, 1); lo[n] = rolling(c, n, -1) }
+  // 20-day average US$ volume (labs without volume data, e.g. tests, skip the liquidity floor)
+  let vol = null
+  if (coin.v?.length === c.length) { vol = new Float64Array(c.length).fill(NaN); let s = 0; for (let i = 0; i < c.length; i++) { s += coin.v[i]; if (i >= 20) s -= coin.v[i - 20]; if (i >= 19) vol[i] = s / 20 } }
+  return (coin.E = { hi, lo, vol })
+}
+const ensEligible = (E, i) => i >= ENS.minHistory && (!E.vol || E.vol[i] >= ENS.minVolUsd)
+const ensMid = (E, n, i) => (E.hi[n][i] + E.lo[n][i]) / 2
+const ensBroke = (coin, E, n, i) => i > n && coin.c[i] > E.hi[n][i - 1]
+
+/** Today's signal for live trading: the longest look-back whose high the close just broke, and its stop. */
+export function ensNow(coin, i) {
+  const E = ensData(coin)
+  if (!ensEligible(E, i)) return null
+  for (let k = ENS.lookbacks.length - 1; k >= 0; k--) { const n = ENS.lookbacks[k]; if (ensBroke(coin, E, n, i)) return { n, stop: ensMid(E, n, i) } }
+  return null
+}
+/** The current trailing stop level for a held slice (midpoint of the last n closes). */
+export const ensStop = (coin, n) => { const E = ensData(coin), i = coin.c.length - 1; return i >= n - 1 ? ensMid(E, n, i) : NaN }
+
+function ensEvents(data) {
+  const out = []
+  for (const coin of data.coins) {
+    const E = ensData(coin), D = coin.c.length
+    for (const n of ENS.lookbacks) {
+      let busy = 0
+      for (let i = ENS.minHistory; i < D - 1; i++) {
+        if (i < busy || !ensEligible(E, i) || !ensBroke(coin, E, n, i) || (data.member && !data.member(coin.base, coin.t[i]))) continue
+        const entry = coin.o[i + 1]
+        let stop = Math.min(ensMid(E, n, i), entry * (1 - ENS.minStop))
+        const sp = 1 - stop / entry
+        let exit = NaN, j = i + 1
+        for (; j < D; j++) {
+          if (coin.l[j] <= stop) { exit = j === i + 1 ? stop : Math.min(coin.o[j], stop); break }
+          if (j === i + ENS.maxHold) { exit = coin.c[j]; break }
+          stop = Math.max(stop, ensMid(E, n, j))            // after the close, the stop can move up
+        }
+        if (!Number.isFinite(exit)) break                   // still open at the end of the data
+        out.push({ base: coin.base, m: coin.market || '', t: coin.t[i], exitT: coin.t[j], g: exit / entry - 1, sp, n })
+        busy = j
+      }
+    }
+  }
+  return out
+}
+
 // ---------------------------------------------------------------- backtest of one rule
 /** Every past signal of rule r on every coin: enter next day's open, exit at stop or after H days. */
 export function events(r, data) {
+  if (r.kind === 'ens') return ensEvents(data)
   const out = []
   for (const coin of data.coins) {
     const F = coin.F || (coin.F = features(coin))
@@ -318,7 +398,7 @@ export function discover(data0, S = LAB, state, now = Date.now()) {
     const train = stats(judged.filter(e => e.exitT < cut), cost)
     const valid = stats(judged.filter(e => e.t >= cut), cost)
     const pass = train.n >= S.minTrain && train.t >= S.minTrainT && valid.n >= S.minValid && valid.mean > 0
-    const out = { ...r, text: describe(r), train, valid, all, pass, ev, evAll }
+    const out = { ...r, text: describe(r, !!S.benchmarks), train, valid, all, pass, ev, evAll }
     if (S.benchmarks) out.vsIndex = stats(ev.filter(e => Number.isFinite(e.ex)).map(e => ({ g: e.ex })))   // average beat of the index, before costs
     return out
   })
@@ -457,6 +537,8 @@ export function step(state, market, now, S = LAB, opts = {}) {
   const log = (kind, text) => push(state.events, { t: now, kind, text }, 300)
   const price = b => market.live[b]
   const ruleByV = new Map(state.rules.map(r => [r.v, r]))
+  // share labs: rules saved before share wording existed still said "coin" / "Bitcoin"
+  if (S.benchmarks) for (const r of state.rules) if (r.spec) r.text = describe(r.spec, true)
   // testing uses today's coins plus past top-list coins (incl. delisted), each only while it was in the top list;
   // live signals below still only use market.coins (today's list)
   const data = market.history?.length ? { coins: [...market.coins, ...market.history], member: market.member } : { coins: market.coins, member: market.member }
@@ -502,6 +584,10 @@ export function step(state, market, now, S = LAB, opts = {}) {
           pos.peak = Math.max(pos.peak || pos.entryPx, p)
           if (pos.exit.k === 'trail' && pos.dv > 0) pos.stop = Math.max(pos.stop, pos.peak * (1 - pos.exit.m * pos.dv))
           if (pos.exit.k === 'be' && pos.sp > 0 && pos.peak >= pos.entryPx * (1 + pos.sp)) pos.stop = Math.max(pos.stop, pos.entryPx)
+          if (pos.exit.k === 'mid') {                       // trend ensemble: midpoint of the last n closes, up only
+            const coin = market.coins.find(c => c.base === pos.base), lvl = coin ? ensStop(coin, pos.exit.n) : NaN
+            if (lvl > pos.stop && lvl < p) pos.stop = lvl
+          }
         }
         continue
       }
@@ -567,14 +653,16 @@ export function step(state, market, now, S = LAB, opts = {}) {
         const F = coin.F || (coin.F = features(coin))
         if (!signal(r.spec, coin, F, i, data)) continue
         const p = price(coin.base); if (!(p > 0)) continue
-        const sp = stopPct(F.dvol[i], r.spec.H, r.spec.stopM)
+        // the trend ensemble trades one position per coin: the longest look-back just broken sets the stop
+        const en = r.spec.kind === 'ens' ? ensNow(coin, i) : null
+        const sp = en ? Math.max(ENS.minStop, Math.min(0.6, 1 - en.stop / p)) : stopPct(F.dvol[i], r.spec.H, r.spec.stopM)
         const exitT = now + r.spec.H * DAY * barDays
         if (!state.shadow.some(s => s.v === r.v && s.base === coin.base))
           state.shadow.push({ v: r.v, base: coin.base, entry: p, t: now, stop: p * (1 - sp), exitT })
         if (r !== champ) continue
         for (const a of Object.values(state.accounts)) {
           if (a.market && a.market !== (coin.market || '')) continue
-          enter(a, r, coin.base, p, sp, market, now, S, log, exitT, F.dvol[i])
+          enter(a, r, coin.base, p, sp, market, now, S, log, exitT, F.dvol[i], en ? { k: 'mid', n: en.n } : null)
         }
       }
     }
@@ -601,7 +689,8 @@ export function step(state, market, now, S = LAB, opts = {}) {
   return state
 }
 
-function enter(a, r, base, p, sp, market, now, S, log, exitT = now + r.spec.H * DAY, dv = 0) {
+function enter(a, r, base, p, sp, market, now, S, log, exitT = now + r.spec.H * DAY, dv = 0, exitOverride = null) {
+  const X = exitOverride || r.spec.exit
   const note = why => { push(a.lastBlocked, { t: now, base, v: r.v, why }, 30) }
   if (a.positions.some(x => x.base === base)) return
   const spread = market.quotes?.[a.id]?.[base]
@@ -628,7 +717,7 @@ function enter(a, r, base, p, sp, market, now, S, log, exitT = now + r.spec.H * 
   const fill = p * (1 + spread / 2 + S.slippage)
   const units = alloc * (1 - fee) / fill
   a.cashAud -= alloc * rate
-  a.positions.push({ base, v: r.v, units, entryPx: p, fillPx: fill, costUsd: alloc, t: now, stop: p * (1 - sp), exitT, spread, est, cost, estimated, regime, rw, ...(r.spec.exit ? { exit: r.spec.exit, sp, dv, peak: p, target: r.spec.exit.k === 'tp' ? p * (1 + r.spec.exit.r * sp) : null } : {}) })
+  a.positions.push({ base, v: r.v, units, entryPx: p, fillPx: fill, costUsd: alloc, t: now, stop: p * (1 - sp), exitT, spread, est, cost, estimated, regime, rw, ...(X ? { exit: X, sp, dv, peak: p, target: X.k === 'tp' ? p * (1 + X.r * sp) : null } : {}) })
   log('trade', `${a.owner}: bought ${base} with ${(alloc / equity * 100).toFixed(0)}% of the account (rule v${r.v}; estimate ${pct(est)} vs cost ${pct(cost)}${estimated ? `, spread estimated at ${pct(spread)} because ${base} isn't in ${a.exchange}'s public price feed` : ''}).`)
 }
 

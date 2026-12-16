@@ -46,6 +46,10 @@ export const DT = {
   minHoldDays: 14,        // every idea gets at least two weeks before it can be swapped out
   failAfter: 20, failZ: -2, benchDays: 14, // bench only if 20+ live trades sit far below its own normal for those coins
   practiceMaxOpen: 8, practiceLossLimit: 0.05,
+  // Paused 17 Dec 2026: four weeks of practice showed every idea losing after costs and the ranking
+  // not predicting results, so practice ideas now also need an expected gain above the account's
+  // cost before they trade. Until a rule earns that, the accounts sit in cash. Set false to resume.
+  practiceGate: true,
   catchUpHours: 24,
   newsGuard: 30 * 60_000,  // no new entries 30 min either side of a high-impact US release (CPI, jobs, Fed)
   ddCut: 0.10,             // after a 10% fall from an account's peak, every new trade is half size       // signals from completed hours not yet acted on are taken at that hour's price
@@ -387,7 +391,7 @@ function enterDay(a, r, base, p, sp, pos0, market, now, S, log) {
   if (!(spread >= 0)) { a.blocked.quote++; note(market.unlisted?.[a.id]?.[base] ? `${a.exchange} doesn't sell ${base}` : `no live ${a.exchange} quote for ${base}`); return }
   const cost = 2 * a.fee + spread + 2 * S.slippage
   const est = estimate(r.all)
-  if (!r.practice && !(est > cost + S.margin)) { a.blocked.cost++; note(`expected gain ${pct(est)} doesn't cover costs ${pct(cost)} + margin ${pct(S.margin)}`); return }
+  if ((!r.practice || S.practiceGate) && !(est > cost + S.margin)) { a.blocked.cost++; note(`expected gain ${pct(est)} doesn't cover costs ${pct(cost)} + margin ${pct(S.margin)}`); return }
   const cashUsd = a.cashAud / market.audPerUsd
   const equity = cashUsd + a.positions.reduce((s, x) => s + x.units * (market.live[x.base] || x.entryPx), 0)
   const invested = equity - cashUsd

@@ -5,7 +5,7 @@
 // were actually the most traded at the time, ranked on the PREVIOUS month's volume so nothing is
 // known before it happened. The labs then only test a coin on days it really was in the top list.
 //
-// Runs hourly; a full build takes a few runs (about 700 pairs), then it refreshes once a month.
+// Runs hourly; a full build takes a few runs (about 700 pairs), then it rebuilds at the start of each month.
 // Saved as lab_state 'pit-universe' ({ months: { '2024-05': ['BTC', 'ETH', …top 40] } }).
 import { rpc, sb } from './_lib/forecaster.js'
 import { getJSON, isStockToken, NOT_COINS, STABLES } from './_lib/labrun.js'
@@ -39,7 +39,9 @@ export default async function handler(req, res) {
   if (!authed) return res.status(401).json({ error: 'not allowed' })
   const t0 = Date.now()
   let b = await load('pit-build')
-  const fresh = b?.complete && Date.now() - b.builtAt < 28 * DAY
+  // rebuilt at the start of each calendar month (it used to wait 28 days from the last build, so a
+  // new month could go weeks without its own list)
+  const fresh = b?.complete && ym(Date.now()) === ym(b.builtAt)
   if (fresh && new URL(req.url, 'http://x').searchParams.get('force') !== '1') return res.status(200).json({ fresh: true, builtAt: b.builtAt, coins: b.coins })
   if (!b || b.complete) {
     const info = await getJSON(`${API}/exchangeInfo?permissions=SPOT`, 20000)

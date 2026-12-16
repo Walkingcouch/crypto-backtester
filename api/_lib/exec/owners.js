@@ -10,14 +10,32 @@
 import { DEFAULTS } from './risk.js'
 
 export const LEGACY = 'john'
-export const ownerOf = email => (String(email || '').toLowerCase().split(/[.@+_-]/)[0] || '').replace(/[^a-z0-9]/g, '').slice(0, 20)
+const baseName = email => (String(email || '').toLowerCase().split(/[.@+_-]/)[0] || '').replace(/[^a-z0-9]/g, '').slice(0, 20)
+const adminNames = env => (env.ADMIN_EMAILS || '').split(',').map(s => baseName(s.trim())).filter(Boolean)
+/**
+ * The account a sign-in email controls. Normally the first part of the address. Two exceptions, so
+ * the original account ('john', which holds the live keys and settings) is never orphaned:
+ *  - OWNER_ALIASES in Vercel ("name=owner,name2=owner2") maps a name explicitly;
+ *  - if no admin address is exactly "john…" but one starts with "john" (e.g. johnsurname@…), that
+ *    person IS the original account. (Found 17 Dec 2026: such an address had been given a second,
+ *    empty paper account and could only view the real one.)
+ */
+export function ownerOf(email, env = process.env) {
+  const n = baseName(email)
+  for (const pair of String(env.OWNER_ALIASES || '').split(',')) { const [a, b] = pair.split('=').map(x => (x || '').trim().toLowerCase()); if (a && b && a === n) return b.replace(/[^a-z0-9]/g, '').slice(0, 20) }
+  if (n && n !== LEGACY && n.startsWith(LEGACY)) {
+    const names = adminNames(env)
+    if (!names.includes(LEGACY) && names.filter(x => x.startsWith(LEGACY)).length === 1) return LEGACY
+  }
+  return n
+}
 export const keyPrefix = owner => (!owner || owner === LEGACY ? '' : `${owner}~`)
 
 /** [{ owner, email }] from ADMIN_EMAILS, in order. */
 export function ownersFrom(env) {
   const out = []
   for (const email of (env.ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)) {
-    const owner = ownerOf(email)
+    const owner = ownerOf(email, env)
     if (owner && !out.some(o => o.owner === owner)) out.push({ owner, email })
   }
   return out

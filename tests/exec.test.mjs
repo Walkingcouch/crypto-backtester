@@ -203,3 +203,15 @@ test('a real buy records its stop-loss and exit time for the watchdog', async ()
   const row = [...st.rows.values()][0]
   assert.equal(row.stop_usd, 95); assert.ok(row.exit_by)
 })
+
+test('an admin whose address starts with "john" controls the original john account; others are unaffected', async () => {
+  const { ownerOf, ownersFrom } = await import('../api/_lib/exec/owners.js')
+  const env = { ADMIN_EMAILS: 'johnsmithson@example.com, mark.a.mclean@example.com' }
+  assert.equal(ownerOf('johnsmithson@example.com', env), 'john')
+  assert.equal(ownerOf('mark.a.mclean@example.com', env), 'mark')
+  assert.deepEqual(ownersFrom(env).map(o => o.owner), ['john', 'mark'])
+  // a real john.x@ address keeps the name, and then a johnny is a separate person
+  const env2 = { ADMIN_EMAILS: 'john.x@example.com,johnny@example.com' }
+  assert.equal(ownerOf('johnny@example.com', env2), 'johnny')
+  assert.equal(ownerOf('sam@example.com', { ADMIN_EMAILS: 'sam@example.com', OWNER_ALIASES: 'sam=john' }), 'john')
+})

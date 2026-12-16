@@ -55,6 +55,10 @@ export const SDT = {
   minHoldDays: 21,        // about 15 sessions before an idea can be swapped out
   failAfter: 15, failZ: -2, benchDays: 21, // bench only if 15+ live trades sit far below its own normal for those shares
   practiceMaxOpen: 8, practiceLossLimit: 0.05,
+  // Paused 17 Dec 2026: four weeks of practice showed every idea losing after costs and the ranking
+  // not predicting results, so practice ideas now also need an expected gain above the account's
+  // cost before they trade. Until a rule earns that, the accounts sit in cash. Set false to resume.
+  practiceGate: true,
   ddCut: 0.10,            // after a 10% fall from an account's peak, every new trade is half size
   newsGuard: HOUR,        // no new trades within an hour of a high-impact release for that market (CPI, jobs, Fed, RBA…)
   catchUpHours: 30,
@@ -405,7 +409,7 @@ function enter(a, r, base, p, sp, pos0, market, now, S, log) {
   const fee = feeFrac(a, alloc, p, rate)
   const cost = 2 * fee + spread + 2 * S.slippage
   const est = estimate(r.all)
-  if (!r.practice && !(est > cost + S.margin)) { a.blocked.cost++; note(`expected gain ${pct(est)} doesn't cover costs ${pct(cost)} + margin ${pct(S.margin)}`); return }
+  if ((!r.practice || S.practiceGate) && !(est > cost + S.margin)) { a.blocked.cost++; note(`expected gain ${pct(est)} doesn't cover costs ${pct(cost)} + margin ${pct(S.margin)}`); return }
   const fill = p * (1 + spread / 2 + S.slippage)
   const units = alloc * (1 - fee) / fill
   a.cashAud -= alloc * rate
