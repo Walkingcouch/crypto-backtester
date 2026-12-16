@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link, NavLink } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { Disclosure, Info } from '../components/Info'
 import { fmtMoney, useCurrency } from '../lib/currency'
 import { estimate, feeFrac, LAB, type LabRule, type LabState, type Rigor, type Account } from '../lib/lab'
