@@ -55,10 +55,9 @@ export const SDT = {
   minHoldDays: 21,        // about 15 sessions before an idea can be swapped out
   failAfter: 15, failZ: -2, benchDays: 21, // bench only if 15+ live trades sit far below its own normal for those shares
   practiceMaxOpen: 8, practiceLossLimit: 0.05,
-  // Paused 17 Dec 2026: four weeks of practice showed every idea losing after costs and the ranking
-  // not predicting results, so practice ideas now also need an expected gain above the account's
-  // cost before they trade. Until a rule earns that, the accounts sit in cash. Set false to resume.
-  practiceGate: true,
+  // Practice trading on paper. It was paused 17-26 Dec 2026 (every idea was losing after costs) and
+  // switched back on at John's request, to keep building a live paper record. true = paused again.
+  practiceGate: false,
   ddCut: 0.10,            // after a 10% fall from an account's peak, every new trade is half size
   newsGuard: HOUR,        // no new trades within an hour of a high-impact release for that market (CPI, jobs, Fed, RBA…)
   catchUpHours: 30,

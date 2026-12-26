@@ -234,8 +234,8 @@ function LabView({ v }: { v: Omit<Variant, 'stops'> & { stops: (S: Settings, H?:
           <section className="card">
             <div className="step-head">
               <span className="step-badge">Summary{state.lastRun ? ` · updated ${when(state.lastRun)}` : ''}</span>
-              <h2>{champ ? (champ.practice ? 'Practice trading is paused: accounts stay in cash until an idea beats its costs' : 'How the paper accounts are doing') : 'No rule has earned a place yet: all accounts are in cash'}</h2>
-              {champ?.practice && <p className="hint">No rule has passed the strict checks. For four weeks the lab paper-traded its best ideas anyway to learn by doing; every one lost money after costs, and the lab's ranking of ideas didn't predict which would do better. Since 17 Dec 2026 an idea only trades when its expected gain is higher than that account's real cost, so until one earns that the accounts sit in cash. The ideas below are still re-tested every day, and positions already open close normally.</p>}
+              <h2>{champ ? (champ.practice ? 'Learning mode: trying several ideas on paper, dropping losers fast' : 'How the paper accounts are doing') : 'No rule has earned a place yet: all accounts are in cash'}</h2>
+              {champ?.practice && <p className="hint">No rule has passed the strict checks, so the lab paper-trades its best ideas anyway to build a live record: several at once, each kept at least two weeks and benched only if it does far worse than its own back-test. This is practice on paper. Expect these accounts to lose after costs until a rule passes; the live bot runs its own cost check and does not copy trades that can't cover real costs.</p>}
             </div>
             <div className="kpis" style={{ gridTemplateColumns: `repeat(${accts.length}, minmax(0, 1fr))` }}>
               {accts.map(a => {

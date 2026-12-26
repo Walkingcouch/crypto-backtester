@@ -36,6 +36,10 @@ export const LAB = {
   promoteAfter: 12,      // closed live trades needed before a promotion / rollback
   promoteBy: 0.002,      // a challenger must beat the champion by 0.2% per trade
   coachEveryDays: 7,
+  // Paper accounts take the trading rule's signals even when its expected gain is below the cost,
+  // while the rule is unproven (26 Dec 2026, John's request: keep the labs trading on paper). The live
+  // bot is unaffected: it runs its own cost check before any real order.
+  practice: true,
 }
 
 export const ACCOUNTS = [
@@ -499,6 +503,18 @@ export function coach(state, found, now, S = LAB) {
     if (!champ) { champ = r; r.reason = 'best rule on the back-test'; log('promote', `v${r.v} is the first trading rule: ${r.text} (past signals ${pct(f.all.mean)} a trade before costs, ${f.all.n} trades).`) }
     else log('challenger', `v${r.v} added to test on paper: ${r.text}`)
   }
+  // nothing has ever passed: with practice on, paper-trade the best-ranked rule so the lab keeps a live record
+  if (!champ && S.practice) {
+    const best = rankFound(found)[0]?.f
+    if (best) {
+      const f = best
+      champ = { v: state.nextV++, id: f.id, spec: f.spec ?? { kind: f.kind, n: f.n, k: f.k, regime: f.regime, H: f.H, ...(f.mkt ? { mkt: f.mkt } : {}), ...(f.exit ? { exit: f.exit } : {}) }, text: f.text,
+        status: 'champion', since: now, train: f.train, valid: f.valid, all: f.all, pass: f.pass, rigor: f.rigor, live: { trades: [] }, ...(f.vsIndex ? { vsIndex: f.vsIndex } : {}),
+        reason: 'practice: the best-ranked rule, not proven' }
+      state.rules.push(champ)
+      log('promote', `v${champ.v} is trading on paper as practice (no rule has passed the checks; this is the best-ranked): ${champ.text}`)
+    }
+  }
   if (!champ) {
     const msg = 'No rule has passed the checks yet, so the accounts stay in cash.'
     if (state.events[state.events.length - 1]?.text !== msg) log('note', msg)
@@ -709,7 +725,8 @@ function enter(a, r, base, p, sp, market, now, S, log, exitT = now + r.spec.H * 
   const fee = feeFrac(a, alloc, p, rate)     // on this order's size (minimum fees bite on small orders)
   const cost = 2 * fee + spread + 2 * S.slippage
   const est = estimate(r.all)
-  if (!(est > cost + S.margin)) {
+  const practice = !!S.practice && r.rigor?.passedAll !== true
+  if (!practice && !(est > cost + S.margin)) {
     a.blocked.cost++
     note(`estimated gain ${pct(est)} doesn't cover costs ${pct(cost)} + margin ${pct(S.margin)}`)
     return
@@ -718,7 +735,7 @@ function enter(a, r, base, p, sp, market, now, S, log, exitT = now + r.spec.H * 
   const units = alloc * (1 - fee) / fill
   a.cashAud -= alloc * rate
   a.positions.push({ base, v: r.v, units, entryPx: p, fillPx: fill, costUsd: alloc, t: now, stop: p * (1 - sp), exitT, spread, est, cost, estimated, regime, rw, ...(X ? { exit: X, sp, dv, peak: p, target: X.k === 'tp' ? p * (1 + X.r * sp) : null } : {}) })
-  log('trade', `${a.owner}: bought ${base} with ${(alloc / equity * 100).toFixed(0)}% of the account (rule v${r.v}; estimate ${pct(est)} vs cost ${pct(cost)}${estimated ? `, spread estimated at ${pct(spread)} because ${base} isn't in ${a.exchange}'s public price feed` : ''}).`)
+  log('trade', `${a.owner}: bought ${base} with ${(alloc / equity * 100).toFixed(0)}% of the account (${practice && !(est > cost + S.margin) ? 'practice, ' : ''}rule v${r.v}; estimate ${pct(est)} vs cost ${pct(cost)}${estimated ? `, spread estimated at ${pct(spread)} because ${base} isn't in ${a.exchange}'s public price feed` : ''}).`)
 }
 
 /** The morning summary: balances, win rates and the latest rule changes. */

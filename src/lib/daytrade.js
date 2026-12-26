@@ -46,10 +46,9 @@ export const DT = {
   minHoldDays: 14,        // every idea gets at least two weeks before it can be swapped out
   failAfter: 20, failZ: -2, benchDays: 14, // bench only if 20+ live trades sit far below its own normal for those coins
   practiceMaxOpen: 8, practiceLossLimit: 0.05,
-  // Paused 17 Dec 2026: four weeks of practice showed every idea losing after costs and the ranking
-  // not predicting results, so practice ideas now also need an expected gain above the account's
-  // cost before they trade. Until a rule earns that, the accounts sit in cash. Set false to resume.
-  practiceGate: true,
+  // Practice trading on paper. It was paused 17-26 Dec 2026 (every idea was losing after costs) and
+  // switched back on at John's request, to keep building a live paper record. true = paused again.
+  practiceGate: false,
   catchUpHours: 24,
   newsGuard: 30 * 60_000,  // no new entries 30 min either side of a high-impact US release (CPI, jobs, Fed)
   ddCut: 0.10,             // after a 10% fall from an account's peak, every new trade is half size       // signals from completed hours not yet acted on are taken at that hour's price
